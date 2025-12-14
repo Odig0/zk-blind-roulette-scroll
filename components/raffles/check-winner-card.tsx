@@ -5,9 +5,12 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Loader2, Trophy, X } from "lucide-react"
 import { usePrivateRaffle, useRaffleData, useCanDrawWinner } from "@/hooks/usePrivateRaffle"
-import { loadTicket } from "@/lib/zk-utils"
+import { loadTicket, saveTicket, PrivateTicket } from "@/lib/zk-utils"
 import { useToast } from "@/hooks/use-toast"
 import { RaffleStatus } from "@/blockchain/contracts"
+import { usePublicClient } from "wagmi"
+import { CONTRACTS } from "@/blockchain/contracts"
+import { decodeEventLog } from "viem"
 
 interface CheckWinnerCardProps {
   raffleId: bigint
@@ -17,17 +20,87 @@ export function CheckWinnerCard({ raffleId }: CheckWinnerCardProps) {
   const [hasTicket, setHasTicket] = useState(false)
   const [isWinner, setIsWinner] = useState<boolean | null>(null)
   const [checking, setChecking] = useState(false)
+  const [ticket, setTicket] = useState<PrivateTicket | null>(null)
 
   const { data: raffleData, refetch } = useRaffleData(raffleId)
   const { data: canDraw } = useCanDrawWinner(raffleId)
   const { drawWinner, isPending: isDrawing } = usePrivateRaffle()
   const { toast } = useToast()
+  const publicClient = usePublicClient()
 
   useEffect(() => {
     // Verificar si el usuario tiene un ticket guardado
-    const ticket = loadTicket(raffleId)
-    setHasTicket(!!ticket)
-  }, [raffleId])
+    const loadedTicket = loadTicket(raffleId)
+    setTicket(loadedTicket)
+    setHasTicket(!!loadedTicket)
+
+    // Si el ticket no tiene leafIndex, intentar obtenerlo del blockchain
+    if (loadedTicket && loadedTicket.commitment && loadedTicket.leafIndex === undefined) {
+      const fetchLeafIndex = async () => {
+        try {
+          console.log('🔍 Ticket sin leafIndex, buscando en eventos del blockchain...')
+          
+          if (!publicClient) {
+            console.error('❌ No hay publicClient disponible')
+            return
+          }
+
+          // Buscar el evento TicketPurchased con el commitment del usuario
+          const logs = await publicClient.getLogs({
+            address: CONTRACTS.PrivateRaffle.address,
+            event: {
+              type: 'event',
+              name: 'TicketPurchased',
+              inputs: [
+                { type: 'uint256', name: 'raffleId', indexed: true },
+                { type: 'uint256', name: 'leafIndex', indexed: true },
+                { type: 'uint256', name: 'commitment', indexed: false },
+              ],
+            },
+            args: {
+              raffleId: raffleId,
+            },
+            fromBlock: BigInt(0),
+            toBlock: 'latest',
+          })
+
+          // Buscar el log que coincida con nuestro commitment
+          for (const log of logs) {
+            try {
+              const decoded = decodeEventLog({
+                abi: CONTRACTS.PrivateRaffle.abi,
+                data: log.data,
+                topics: log.topics,
+              })
+
+              if (decoded.eventName === 'TicketPurchased' && 
+                  decoded.args.commitment === loadedTicket.commitment) {
+                const leafIndex = Number(decoded.args.leafIndex)
+                console.log('✅ LeafIndex encontrado:', leafIndex)
+
+                // Actualizar el ticket en localStorage
+                const updatedTicket = { ...loadedTicket, leafIndex }
+                saveTicket(updatedTicket, raffleId)
+                setTicket(updatedTicket)
+                
+                toast({
+                  title: "✅ Ticket actualizado",
+                  description: "Tu ticket ahora tiene toda la información necesaria.",
+                })
+                break
+              }
+            } catch (error) {
+              console.error('Error decodificando log:', error)
+            }
+          }
+        } catch (error) {
+          console.error('❌ Error buscando leafIndex:', error)
+        }
+      }
+
+      fetchLeafIndex()
+    }
+  }, [raffleId, publicClient, toast])
 
   const handleDrawWinner = async () => {
     await drawWinner(raffleId)
@@ -48,12 +121,11 @@ export function CheckWinnerCard({ raffleId }: CheckWinnerCardProps) {
 
     setChecking(true)
 
-    // Obtener ticket guardado
-    const ticket = loadTicket(raffleId)
+    // Usar el ticket del estado
     if (!ticket || ticket.leafIndex === undefined) {
       toast({
         title: "No ticket found",
-        description: "You don't have a ticket for this raffle",
+        description: "You don't have a valid ticket for this raffle or the leafIndex is missing.",
         variant: "destructive",
       })
       setChecking(false)

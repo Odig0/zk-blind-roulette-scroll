@@ -6,8 +6,10 @@ import { Card } from "@/components/ui/card"
 import { Loader2, X } from "lucide-react"
 import { usePrivateRaffle, useComputeHash, useRaffleData, useIsRaffleActive } from "@/hooks/usePrivateRaffle"
 import { generateSecret, generateNullifier, saveTicket } from "@/lib/zk-utils"
-import { formatEther } from "viem"
+import { formatEther, decodeEventLog } from "viem"
 import { useToast } from "@/hooks/use-toast"
+import { useWaitForTransactionReceipt } from "wagmi"
+import { CONTRACTS } from "@/blockchain/contracts"
 
 interface BuyTicketModalProps {
   raffleId: bigint
@@ -23,8 +25,9 @@ export function BuyTicketModal({ raffleId, ticketPrice, isOpen, onClose, onSucce
   const [nullifier, setNullifier] = useState<bigint>()
   const [commitment, setCommitment] = useState<bigint>()
 
-  const { purchaseTicket, isPending, isSuccess } = usePrivateRaffle()
+  const { purchaseTicket, isPending, isSuccess, hash } = usePrivateRaffle()
   const { toast } = useToast()
+  const { data: receipt } = useWaitForTransactionReceipt({ hash })
   
   // Obtener datos del raffle para verificar su estado
   const { data: raffleData } = useRaffleData(raffleId)
@@ -94,17 +97,45 @@ export function BuyTicketModal({ raffleId, ticketPrice, isOpen, onClose, onSucce
   }, [computedHash, commitment])
 
   useEffect(() => {
-    if (isSuccess && commitment && secret && nullifier) {
-      // Guardar ticket en localStorage
+    if (isSuccess && receipt && commitment && secret && nullifier) {
+      // Extraer leafIndex del evento TicketPurchased
+      let leafIndex: number | undefined
+      
+      try {
+        for (const log of receipt.logs) {
+          try {
+            const decoded = decodeEventLog({
+              abi: CONTRACTS.PrivateRaffle.abi,
+              data: log.data,
+              topics: log.topics,
+            })
+            
+            if (decoded.eventName === 'TicketPurchased') {
+              leafIndex = Number(decoded.args.leafIndex)
+              console.log('🎫 LeafIndex from TicketPurchased event:', leafIndex)
+              break
+            }
+          } catch {
+            // Este log no es del evento que buscamos
+          }
+        }
+      } catch (error) {
+        console.error('❌ Error extracting leafIndex:', error)
+      }
+
+      // Guardar ticket en localStorage con leafIndex
       saveTicket(
         {
           secret,
           nullifier,
           commitment,
           raffleId,
+          leafIndex,
         },
         raffleId
       )
+
+      console.log('✅ Ticket saved with leafIndex:', leafIndex)
 
       toast({
         title: "✅ Ticket purchased!",
@@ -115,7 +146,7 @@ export function BuyTicketModal({ raffleId, ticketPrice, isOpen, onClose, onSucce
       setStep("success")
       onSuccess?.()
     }
-  }, [isSuccess, commitment, secret, nullifier, raffleId, toast, onSuccess])
+  }, [isSuccess, receipt, commitment, secret, nullifier, raffleId, toast, onSuccess])
 
   const handleClose = () => {
     onClose()
