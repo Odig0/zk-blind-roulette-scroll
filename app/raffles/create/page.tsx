@@ -6,13 +6,14 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { usePrivateRaffle } from "@/hooks/usePrivateRaffle"
-import { parseEther } from "viem"
+import { parseEther, decodeEventLog } from "viem"
 import { Loader2, Rocket, Info, ArrowLeft, Copy, Check } from "lucide-react"
 import { useAccount } from "wagmi"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
 import Link from "next/link"
 import { useWaitForTransactionReceipt } from "wagmi"
+import { CONTRACTS } from "@/blockchain/contracts"
 
 export default function CreateRafflePage() {
   const { address, isConnected } = useAccount()
@@ -28,7 +29,7 @@ export default function CreateRafflePage() {
   const [copied, setCopied] = useState(false)
 
   const { createRaffle, isPending, isSuccess, hash } = usePrivateRaffle()
-  const { isLoading: isConfirming, isSuccess: isConfirmed } = useWaitForTransactionReceipt({ hash })
+  const { isLoading: isConfirming, isSuccess: isConfirmed, data: receipt } = useWaitForTransactionReceipt({ hash })
 
   const handleCreateRaffle = async () => {
     try {
@@ -45,36 +46,74 @@ export default function CreateRafflePage() {
 
   // Redirigir solo cuando la transacción se confirme
   useEffect(() => {
-    if (isConfirmed && hash) {
+    if (isConfirmed && hash && receipt) {
+      // Extraer contractRaffleId del evento RaffleCreated en el receipt
+      let contractRaffleIdFromEvent: bigint | undefined
+      
+      try {
+        // Buscar el evento RaffleCreated en los logs
+        for (const log of receipt.logs) {
+          try {
+            const decoded = decodeEventLog({
+              abi: CONTRACTS.PrivateRaffle.abi,
+              data: log.data,
+              topics: log.topics,
+            })
+            
+            if (decoded.eventName === 'RaffleCreated') {
+              contractRaffleIdFromEvent = decoded.args.raffleId as bigint
+              console.log('🎲 ContractRaffleId from RaffleCreated event:', contractRaffleIdFromEvent.toString())
+              break
+            }
+          } catch {
+            // Este log no es del contrato, continuar
+          }
+        }
+        
+        if (!contractRaffleIdFromEvent) {
+          console.error('❌ Could not extract raffleId from transaction receipt!')
+          throw new Error('Failed to get raffle ID from blockchain')
+        }
+      } catch (error) {
+        console.error('❌ Error extracting raffleId:', error)
+        toast({
+          title: "⚠️ Error",
+          description: "Could not get raffle ID from transaction. Please try again.",
+          variant: "destructive",
+        })
+        return
+      }
+
       // Registrar la raffle en Firebase
       const registerRaffle = async () => {
         try {
-          // console.log('🔥 Sending:', {
-          //   ticketPrice: parseFloat(ticketPrice),
-          //   initialPrize: parseFloat(prizeAmount),
-          //   maxParticipants: parseInt(levels),
-          //   duration: parseInt(duration),
-          // })
+          const firebasePayload = {
+            ticketPrice: parseFloat(ticketPrice),
+            initialPrize: parseFloat(prizeAmount),
+            maxParticipants: parseInt(levels),
+            duration: parseInt(duration),
+            transactionHash: hash,
+            contractRaffleId: Number(contractRaffleIdFromEvent),
+          }
+          
+          console.log('🔥 Sending to Firebase:', firebasePayload)
 
           const response = await fetch('https://us-central1-raffero-58001.cloudfunctions.net/api/raffles/create', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify({
-              ticketPrice: parseFloat(ticketPrice),
-              initialPrize: parseFloat(prizeAmount),
-              maxParticipants: parseInt(levels),
-              duration: parseInt(duration),
-            }),
+            body: JSON.stringify(firebasePayload),
           })
 
-          // console.log('📡 Response status:', response.status)
+          console.log('📡 Response status:', response.status)
           const data = await response.json()
-          // console.log('📦 Response data:', data)
+          console.log('📦 Response data:', data)
 
           if (data.success && data.raffleCode) {
             setRaffleCode(data.raffleCode)
+            console.log('✅ Raffle registered successfully! Code:', data.raffleCode)
+            console.log('✅ Raffle ID from Firebase:', data.raffleId || 'Not provided')
             toast({
               title: "🎉 Raffle Created Successfully!",
               description: "Share your raffle code with friends to let them join!",
@@ -83,7 +122,7 @@ export default function CreateRafflePage() {
             throw new Error(data.message || 'Failed to register raffle')
           }
         } catch (error) {
-          // console.error('❌ Error registering raffle:', error)
+          console.error('❌ Error registering raffle:', error)
           toast({
             title: "⚠️ Raffle created on-chain",
             description: "But failed to register in database.",
@@ -98,7 +137,7 @@ export default function CreateRafflePage() {
 
       registerRaffle()
     }
-  }, [isConfirmed, hash, ticketPrice, prizeAmount, levels, duration, toast, router])
+  }, [isConfirmed, hash, receipt, ticketPrice, prizeAmount, levels, duration, toast, router])
 
   const copyToClipboard = () => {
     if (raffleCode) {

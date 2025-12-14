@@ -50,12 +50,12 @@ export default function LiveRafflePage() {
         if (data.success && data.raffle) {
           setRaffleData(data.raffle)
           
-          // Usar el raffleId de Firebase si existe, sino usar 1 (última raffle)
-          const raffleId = data.raffle.raffleId !== undefined 
-            ? BigInt(data.raffle.raffleId) 
+          // Usar el contractRaffleId de Firebase si existe, sino usar 1 (última raffle)
+          const raffleId = data.raffle.contractRaffleId !== undefined && data.raffle.contractRaffleId !== null
+            ? BigInt(data.raffle.contractRaffleId) 
             : BigInt(1)  // Cambiado a 1
           
-          console.log("🎯 Using raffleId:", raffleId.toString())
+          console.log("🎯 Using contractRaffleId:", raffleId.toString())
           setCurrentRaffleId(raffleId)
         }
       } catch (error) {

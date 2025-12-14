@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Loader2, X } from "lucide-react"
-import { usePrivateRaffle, useComputeHash } from "@/hooks/usePrivateRaffle"
+import { usePrivateRaffle, useComputeHash, useRaffleData, useIsRaffleActive } from "@/hooks/usePrivateRaffle"
 import { generateSecret, generateNullifier, saveTicket } from "@/lib/zk-utils"
 import { formatEther } from "viem"
 import { useToast } from "@/hooks/use-toast"
@@ -25,6 +25,10 @@ export function BuyTicketModal({ raffleId, ticketPrice, isOpen, onClose, onSucce
 
   const { purchaseTicket, isPending, isSuccess } = usePrivateRaffle()
   const { toast } = useToast()
+  
+  // Obtener datos del raffle para verificar su estado
+  const { data: raffleData } = useRaffleData(raffleId)
+  const { data: isActive } = useIsRaffleActive(raffleId)
 
   // Generar commitment usando el contrato
   const { data: computedHash, isLoading: isComputing } = useComputeHash(secret, nullifier)
@@ -32,11 +36,37 @@ export function BuyTicketModal({ raffleId, ticketPrice, isOpen, onClose, onSucce
   // Validar datos al abrir el modal
   useEffect(() => {
     if (isOpen) {
-      console.log("🎫 BuyTicketModal opened with:", {
-        raffleId: raffleId.toString(),
-        ticketPrice: ticketPrice.toString(),
-        ticketPriceETH: formatEther(ticketPrice),
-      })
+      const currentTimestamp = Math.floor(Date.now() / 1000)
+      
+      console.log("=" .repeat(60))
+      console.log("🎫 BUY TICKET MODAL DEBUG")
+      console.log("=" .repeat(60))
+      console.log("📍 Raffle ID:", raffleId.toString())
+      console.log("💰 Ticket Price:", formatEther(ticketPrice), "ETH")
+      console.log("")
+      console.log("📊 Raffle Data from Contract:")
+      console.log("  • Status:", raffleData?.status, "(0=Active, 1=Closed, 2=Claimed)")
+      console.log("  • Is Active?:", isActive)
+      console.log("  • Duration:", raffleData?.duration ? Number(raffleData.duration) + "s" : "unknown")
+      console.log("  • Created At:", raffleData?.createdAt ? new Date(Number(raffleData.createdAt) * 1000).toLocaleString() : "unknown")
+      console.log("  • End Time:", raffleData?.endTime ? new Date(Number(raffleData.endTime) * 1000).toLocaleString() : "unknown")
+      console.log("")
+      console.log("⏰ Time Analysis:")
+      console.log("  • Current Time:", new Date(currentTimestamp * 1000).toLocaleString())
+      console.log("  • Current Timestamp:", currentTimestamp)
+      console.log("  • Raffle End Timestamp:", raffleData?.endTime ? Number(raffleData.endTime) : "unknown")
+      
+      if (raffleData?.endTime) {
+        const timeUntilEnd = Number(raffleData.endTime) - currentTimestamp
+        console.log("  • Time Until End:", timeUntilEnd + "s", `(${Math.floor(timeUntilEnd / 60)}min)`)
+        
+        if (timeUntilEnd < 0) {
+          console.log("  ❌ RAFFLE ENDED", Math.abs(timeUntilEnd) + "s ago", `(${Math.floor(Math.abs(timeUntilEnd) / 60)}min ago)`)
+        } else {
+          console.log("  ✅ RAFFLE ACTIVE for", timeUntilEnd + "s more", `(${Math.floor(timeUntilEnd / 60)}min)`)
+        }
+      }
+      console.log("=" .repeat(60))
 
       if (!ticketPrice || ticketPrice === BigInt(0)) {
         toast({
@@ -45,8 +75,16 @@ export function BuyTicketModal({ raffleId, ticketPrice, isOpen, onClose, onSucce
           variant: "destructive",
         })
       }
+      
+      if (isActive === false) {
+        toast({
+          title: "⚠️ Raffle Not Active",
+          description: "This raffle has ended or is not accepting tickets.",
+          variant: "destructive",
+        })
+      }
     }
-  }, [isOpen, raffleId, ticketPrice, toast])
+  }, [isOpen, raffleId, ticketPrice, raffleData, isActive, toast])
 
   useEffect(() => {
     if (computedHash && !commitment) {
@@ -111,7 +149,10 @@ export function BuyTicketModal({ raffleId, ticketPrice, isOpen, onClose, onSucce
   }
 
   const handlePurchase = async () => {
-    if (!commitment) return
+    if (!commitment) {
+      console.error("❌ No commitment available")
+      return
+    }
 
     // Validar que el precio del ticket sea válido
     if (!ticketPrice || ticketPrice === BigInt(0)) {
@@ -123,12 +164,45 @@ export function BuyTicketModal({ raffleId, ticketPrice, isOpen, onClose, onSucce
       return
     }
 
-    console.log("💳 Attempting purchase:", {
-      raffleId: raffleId.toString(),
-      commitment: commitment.toString(),
-      ticketPrice: ticketPrice.toString(),
-      ticketPriceETH: formatEther(ticketPrice),
-    })
+    // Validar que la raffle esté activa
+    if (isActive === false) {
+      toast({
+        title: "❌ Raffle Not Active",
+        description: "This raffle has ended or is not accepting tickets. Check the time remaining.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    const currentTimestamp = Math.floor(Date.now() / 1000)
+    const raffleEndTime = raffleData?.endTime ? Number(raffleData.endTime) : 0
+    const timeRemaining = raffleEndTime - currentTimestamp
+
+    console.log("=".repeat(60))
+    console.log("💳 ATTEMPTING PURCHASE")
+    console.log("=".repeat(60))
+    console.log("📍 Raffle ID:", raffleId.toString())
+    console.log("🔐 Commitment:", commitment.toString())
+    console.log("💰 Ticket Price:", ticketPrice.toString(), "wei")
+    console.log("💰 Ticket Price:", formatEther(ticketPrice), "ETH")
+    console.log("")
+    console.log("⏰ Time Validation:")
+    console.log("  • Current Time:", currentTimestamp, new Date(currentTimestamp * 1000).toLocaleString())
+    console.log("  • Raffle End Time:", raffleEndTime, new Date(raffleEndTime * 1000).toLocaleString())
+    console.log("  • Time Remaining:", timeRemaining + "s", `(${Math.floor(timeRemaining / 60)}min)`)
+    console.log("  • Is Active:", isActive)
+    console.log("  • Status:", raffleData?.status, "(0=Active, 1=Closed, 2=Claimed)")
+    
+    if (timeRemaining < 0) {
+      console.log("  ❌ RAFFLE HAS ENDED!", Math.abs(timeRemaining) + "s ago")
+      toast({
+        title: "❌ Raffle Ended",
+        description: `This raffle ended ${Math.floor(Math.abs(timeRemaining) / 60)} minutes ago.`,
+        variant: "destructive",
+      })
+      return
+    }
+    console.log("=".repeat(60))
 
     try {
       await purchaseTicket(raffleId, commitment, ticketPrice)
