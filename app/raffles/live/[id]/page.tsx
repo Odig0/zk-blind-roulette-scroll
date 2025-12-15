@@ -4,14 +4,14 @@ import { useEffect, useState, useRef } from "react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { usePrivateRaffle } from "@/hooks/usePrivateRaffle"
-import { useRaffleData, useParticipantCount } from "@/hooks/usePrivateRaffle"
+import { useRaffleData, useParticipantCount, useRaffleCounter } from "@/hooks/usePrivateRaffle"
 import { BuyTicketModal } from "@/components/raffles/buy-ticket-modal"
 import { CheckWinnerCard } from "@/components/raffles/check-winner-card"
 import { ArrowLeft, Clock, Users, Ticket, Trophy, ShoppingCart, Copy } from "lucide-react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import { formatEther } from "viem"
-import { useAccount } from "wagmi"
+import { useAccount, useChainId } from "wagmi"
 import { useToast } from "@/hooks/use-toast"
 import Image from "next/image"
 
@@ -20,15 +20,39 @@ export default function LiveRafflePage() {
   const params = useParams()
   const raffleCode = params.id as string
   const { address } = useAccount()
+  const chainId = useChainId()
   const { toast } = useToast()
   
   // Por ahora usaremos el ID "0" si es "latest", o buscaremos el ID real del código
-  const [currentRaffleId, setCurrentRaffleId] = useState<bigint>(BigInt(1))  // Cambiado a 1 (la última raffle creada)
+  const [currentRaffleId, setCurrentRaffleId] = useState<bigint | null>(null)
   const [raffleData, setRaffleData] = useState<any>(null)
+  const [loadingFirebase, setLoadingFirebase] = useState(true)
+  const [firebaseError, setFirebaseError] = useState<string | null>(null)
   
   const { drawWinner, isPending } = usePrivateRaffle()
-  const { data: raffle } = useRaffleData(currentRaffleId)
-  const { data: participantCount } = useParticipantCount(currentRaffleId)
+  const { data: raffle, isLoading: isLoadingRaffle, error: raffleError } = useRaffleData(currentRaffleId || undefined)
+  const { data: participantCount } = useParticipantCount(currentRaffleId || undefined)
+  const { data: raffleCounter, isLoading: isLoadingCounter, error: counterError } = useRaffleCounter()
+
+  // Log counter info
+  useEffect(() => {
+    console.log("📊 Raffle Counter Info:")
+    console.log("  raffleCounter:", raffleCounter?.toString())
+    console.log("  isLoadingCounter:", isLoadingCounter)
+    console.log("  counterError:", counterError)
+  }, [raffleCounter, isLoadingCounter, counterError])
+
+  // Debug logging para rastrear el estado
+  useEffect(() => {
+    console.log("🔍 Debug State:")
+    console.log("  Contract Address:", "0x46aa91f8f0f52471fdea6481cf5027ee839ebb69")
+    console.log("  raffleCounter:", raffleCounter?.toString())
+    console.log("  loadingFirebase:", loadingFirebase)
+    console.log("  currentRaffleId:", currentRaffleId?.toString())
+    console.log("  isLoadingRaffle:", isLoadingRaffle)
+    console.log("  raffle:", raffle ? "loaded" : "null")
+    console.log("  raffleError:", raffleError)
+  }, [chainId, raffleCounter, loadingFirebase, currentRaffleId, isLoadingRaffle, raffle, raffleError])
 
   const [timeRemaining, setTimeRemaining] = useState<string>("")
   const [hasEnded, setHasEnded] = useState(false)
@@ -41,6 +65,9 @@ export default function LiveRafflePage() {
   // Fetch raffle data from Firebase
   useEffect(() => {
     const fetchRaffleData = async () => {
+      setLoadingFirebase(true)
+      setFirebaseError(null)
+      
       try {
         const response = await fetch(`https://us-central1-raffero-58001.cloudfunctions.net/api/raffles/verify/${raffleCode}`)
         const data = await response.json()
@@ -50,23 +77,53 @@ export default function LiveRafflePage() {
         if (data.success && data.raffle) {
           setRaffleData(data.raffle)
           
-          // Usar el contractRaffleId de Firebase si existe, sino usar 1 (última raffle)
-          const raffleId = data.raffle.contractRaffleId !== undefined && data.raffle.contractRaffleId !== null
-            ? BigInt(data.raffle.contractRaffleId) 
-            : BigInt(1)  // Cambiado a 1
-          
-          console.log("🎯 Using contractRaffleId:", raffleId.toString())
-          setCurrentRaffleId(raffleId)
+          // Verificar si tiene contractRaffleId
+          if (data.raffle.contractRaffleId !== undefined && data.raffle.contractRaffleId !== null) {
+            const raffleId = BigInt(data.raffle.contractRaffleId)
+            console.log("🎯 Using contractRaffleId:", raffleId.toString())
+            console.log("🔍 Type of contractRaffleId:", typeof data.raffle.contractRaffleId)
+            console.log("📊 Raw contractRaffleId:", data.raffle.contractRaffleId)
+            setCurrentRaffleId(raffleId)
+          } else {
+            console.error("❌ Raffle doesn't have contractRaffleId!")
+            console.log("📦 Full raffle object:", data.raffle)
+            setFirebaseError("This raffle is not properly configured. Missing blockchain ID.")
+            toast({
+              title: "⚠️ Raffle Not Ready",
+              description: "This raffle hasn't been fully created on the blockchain yet. Please try again later.",
+              variant: "destructive",
+            })
+          }
+        } else {
+          setFirebaseError(data.message || "Raffle not found")
+          toast({
+            title: "❌ Raffle Not Found",
+            description: "The raffle code you entered is invalid or expired.",
+            variant: "destructive",
+          })
         }
       } catch (error) {
         console.error('Error fetching raffle:', error)
+        setFirebaseError("Failed to load raffle data")
+        toast({
+          title: "❌ Connection Error",
+          description: "Could not connect to the server. Please check your internet connection.",
+          variant: "destructive",
+        })
+      } finally {
+        console.log("✅ Firebase loading complete")
+        setLoadingFirebase(false)
       }
     }
 
     if (raffleCode !== 'latest') {
+      console.log("🚀 Fetching raffle with code:", raffleCode)
       fetchRaffleData()
+    } else {
+      console.log("⏭️ Skipping fetch for 'latest'")
+      setLoadingFirebase(false)
     }
-  }, [raffleCode])
+  }, [raffleCode, toast])
 
   const handleJoinRaffle = async () => {
     if (!address) return
@@ -138,7 +195,7 @@ export default function LiveRafflePage() {
   }, [raffleCode])
 
   // Loading state
-  if (!raffle) {
+  if (loadingFirebase) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
         {/* Background Effects */}
@@ -152,8 +209,121 @@ export default function LiveRafflePage() {
 
         <div className="text-center">
           <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-purple-500 mx-auto mb-4"></div>
-          <p className="text-xl text-muted-foreground">Loading raffle...</p>
+          <p className="text-xl text-muted-foreground">Loading raffle from Firebase...</p>
         </div>
+      </div>
+    )
+  }
+
+  // Loading blockchain data
+  if (currentRaffleId !== null && isLoadingRaffle) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        {/* Background Effects */}
+        <div className="fixed inset-0 -z-10 overflow-hidden">
+          <div className="absolute -top-48 -left-48 w-[600px] h-[600px] bg-gradient-to-br from-purple-900/60 via-cyan-700/40 to-transparent rounded-full blur-[120px] animate-pulse-glow" />
+          <div
+            className="absolute -bottom-48 -right-48 w-[700px] h-[700px] bg-gradient-to-tl from-orange-500/60 via-yellow-400/50 to-transparent rounded-full blur-[120px] animate-pulse-glow"
+            style={{ animationDelay: "1.5s" }}
+          />
+        </div>
+
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-purple-500 mx-auto mb-4"></div>
+          <p className="text-xl text-muted-foreground">Loading raffle from blockchain...</p>
+          <p className="text-sm text-muted-foreground mt-2">Raffle ID: {currentRaffleId.toString()}</p>
+        </div>
+      </div>
+    )
+  }
+
+  // Error from wagmi query
+  if (raffleError) {
+    console.error("❌ Wagmi query error:", raffleError)
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        {/* Background Effects */}
+        <div className="fixed inset-0 -z-10 overflow-hidden">
+          <div className="absolute -top-48 -left-48 w-[600px] h-[600px] bg-gradient-to-br from-purple-900/60 via-cyan-700/40 to-transparent rounded-full blur-[120px] animate-pulse-glow" />
+          <div
+            className="absolute -bottom-48 -right-48 w-[700px] h-[700px] bg-gradient-to-tl from-orange-500/60 via-yellow-400/50 to-transparent rounded-full blur-[120px] animate-pulse-glow"
+            style={{ animationDelay: "1.5s" }}
+          />
+        </div>
+
+        <Card className="glass-card p-8 max-w-md w-full text-center space-y-4">
+          <div className="text-6xl mb-4">⚠️</div>
+          <h1 className="text-2xl font-bold mb-4 text-yellow-400">Raffle Not Found on Blockchain</h1>
+          <p className="text-muted-foreground">
+            This raffle (ID: {currentRaffleId?.toString()}) doesn't exist on the blockchain. This can happen if:
+          </p>
+          <ul className="text-sm text-muted-foreground text-left space-y-2 bg-black/30 p-4 rounded-lg">
+            <li>• The blockchain transaction failed when creating the raffle</li>
+            <li>• You're connected to the wrong network</li>
+            <li>• The raffle data is corrupted</li>
+          </ul>
+          <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-4 text-sm space-y-2">
+            <p className="text-blue-300">
+              🔗 <strong>Your network:</strong> Chain ID {chainId}
+            </p>
+            <p className="text-blue-300">
+              🎯 <strong>Expected:</strong> Scroll Sepolia (534351)
+            </p>
+            <p className="text-blue-300">
+              📋 <strong>Contract:</strong> 0x46aa...bb69
+            </p>
+            <p className="text-blue-300">
+              🔢 <strong>Total raffles in contract:</strong> {raffleCounter ? (Number(raffleCounter) - 1).toString() : "Loading..."}
+            </p>
+            <p className="text-blue-300">
+              🎫 <strong>Requested raffle ID:</strong> {currentRaffleId?.toString()}
+            </p>
+          </div>
+          {chainId !== 534351 && (
+            <p className="text-sm text-amber-400 font-semibold">
+              ⚠️ Please switch to Scroll Sepolia network in your wallet!
+            </p>
+          )}
+          {raffleCounter && currentRaffleId && Number(currentRaffleId) >= Number(raffleCounter) && (
+            <p className="text-sm text-red-400 font-semibold">
+              ❌ This raffle ID ({currentRaffleId.toString()}) is higher than the total raffles ({(Number(raffleCounter) - 1).toString()})!
+            </p>
+          )}
+          <Link href="/raffles/enter">
+            <Button size="lg" className="w-full">
+              Try Another Code
+            </Button>
+          </Link>
+        </Card>
+      </div>
+    )
+  }
+
+  // Error state
+  if (firebaseError || currentRaffleId === null) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        {/* Background Effects */}
+        <div className="fixed inset-0 -z-10 overflow-hidden">
+          <div className="absolute -top-48 -left-48 w-[600px] h-[600px] bg-gradient-to-br from-purple-900/60 via-cyan-700/40 to-transparent rounded-full blur-[120px] animate-pulse-glow" />
+          <div
+            className="absolute -bottom-48 -right-48 w-[700px] h-[700px] bg-gradient-to-tl from-orange-500/60 via-yellow-400/50 to-transparent rounded-full blur-[120px] animate-pulse-glow"
+            style={{ animationDelay: "1.5s" }}
+          />
+        </div>
+
+        <Card className="glass-card p-8 max-w-md w-full text-center">
+          <div className="text-6xl mb-4">❌</div>
+          <h1 className="text-2xl font-bold mb-4 text-red-400">Raffle Not Available</h1>
+          <p className="text-muted-foreground mb-6">
+            {firebaseError || "This raffle could not be loaded. It may not exist or is not properly configured."}
+          </p>
+          <Link href="/raffles/enter">
+            <Button size="lg" className="w-full">
+              Try Another Code
+            </Button>
+          </Link>
+        </Card>
       </div>
     )
   }

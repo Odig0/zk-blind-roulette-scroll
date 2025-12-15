@@ -229,3 +229,14 @@ export function useComputeHash(a: bigint | undefined, b: bigint | undefined) {
     },
   })
 }
+
+/**
+ * Obtener el contador de raffles (cuántas raffles se han creado)
+ */
+export function useRaffleCounter() {
+  return useReadContract({
+    address: CONTRACTS.PrivateRaffle.address,
+    abi: CONTRACTS.PrivateRaffle.abi,
+    functionName: "raffleCounter",
+  })
+}
