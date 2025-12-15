@@ -14,9 +14,10 @@ import { decodeEventLog } from "viem"
 
 interface CheckWinnerCardProps {
   raffleId: bigint
+  onRefresh?: () => void
 }
 
-export function CheckWinnerCard({ raffleId }: CheckWinnerCardProps) {
+export function CheckWinnerCard({ raffleId, onRefresh }: CheckWinnerCardProps) {
   const [hasTicket, setHasTicket] = useState(false)
   const [isWinner, setIsWinner] = useState<boolean | null>(null)
   const [checking, setChecking] = useState(false)
@@ -30,9 +31,20 @@ export function CheckWinnerCard({ raffleId }: CheckWinnerCardProps) {
 
   useEffect(() => {
     // Verificar si el usuario tiene un ticket guardado
-    const loadedTicket = loadTicket(raffleId)
-    setTicket(loadedTicket)
-    setHasTicket(!!loadedTicket)
+    const checkTicket = () => {
+      const loadedTicket = loadTicket(raffleId)
+      setTicket(loadedTicket)
+      setHasTicket(!!loadedTicket)
+      return loadedTicket
+    }
+
+    // Check inicial
+    const loadedTicket = checkTicket()
+
+    // Polling cada 2 segundos para detectar nuevos tickets
+    const interval = setInterval(() => {
+      checkTicket()
+    }, 2000)
 
     // Si el ticket no tiene leafIndex, intentar obtenerlo del blockchain
     if (loadedTicket && loadedTicket.commitment && loadedTicket.leafIndex === undefined) {
@@ -100,6 +112,8 @@ export function CheckWinnerCard({ raffleId }: CheckWinnerCardProps) {
 
       fetchLeafIndex()
     }
+
+    return () => clearInterval(interval)
   }, [raffleId, publicClient, toast])
 
   const handleDrawWinner = async () => {
@@ -113,6 +127,7 @@ export function CheckWinnerCard({ raffleId }: CheckWinnerCardProps) {
     // Refrescar datos después de un momento
     setTimeout(() => {
       refetch()
+      onRefresh?.()
     }, 3000)
   }
 

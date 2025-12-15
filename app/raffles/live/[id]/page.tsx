@@ -30,8 +30,8 @@ export default function LiveRafflePage() {
   const [firebaseError, setFirebaseError] = useState<string | null>(null)
   
   const { drawWinner, isPending } = usePrivateRaffle()
-  const { data: raffle, isLoading: isLoadingRaffle, error: raffleError } = useRaffleData(currentRaffleId || undefined)
-  const { data: participantCount } = useParticipantCount(currentRaffleId || undefined)
+  const { data: raffle, isLoading: isLoadingRaffle, error: raffleError, refetch: refetchRaffle } = useRaffleData(currentRaffleId || undefined)
+  const { data: participantCount, refetch: refetchParticipants } = useParticipantCount(currentRaffleId || undefined)
   const { data: raffleCounter, isLoading: isLoadingCounter, error: counterError } = useRaffleCounter()
 
   // Log counter info
@@ -41,6 +41,43 @@ export default function LiveRafflePage() {
     console.log("  isLoadingCounter:", isLoadingCounter)
     console.log("  counterError:", counterError)
   }, [raffleCounter, isLoadingCounter, counterError])
+
+  // Auto-refresh raffle data every 5 seconds
+  useEffect(() => {
+    if (!currentRaffleId || !raffle) return
+    
+    const interval = setInterval(() => {
+      refetchRaffle()
+      refetchParticipants()
+    }, 5000) // Refresh every 5 seconds
+
+    return () => clearInterval(interval)
+  }, [currentRaffleId, raffle, refetchRaffle, refetchParticipants])
+
+  // Auto-refresh raffle data every 5 seconds
+  useEffect(() => {
+    if (!currentRaffleId || !raffle) return
+    
+    const interval = setInterval(() => {
+      refetchRaffle()
+      refetchParticipants()
+    }, 5000) // Refresh every 5 seconds
+
+    return () => clearInterval(interval)
+  }, [currentRaffleId, raffle, refetchRaffle, refetchParticipants])
+
+  // Auto-refresh raffle data every 5 seconds if active
+  useEffect(() => {
+    if (!currentRaffleId || !raffle) return
+    
+    const interval = setInterval(() => {
+      console.log("🔄 Auto-refreshing raffle data...")
+      refetchRaffle()
+      refetchParticipants()
+    }, 5000) // Refresh every 5 seconds
+
+    return () => clearInterval(interval)
+  }, [currentRaffleId, raffle, refetchRaffle, refetchParticipants])
 
   // Debug logging para rastrear el estado
   useEffect(() => {
@@ -424,13 +461,15 @@ export default function LiveRafflePage() {
                         const finalDegree = Math.random() * 360
                         setRotation(360 * spins + finalDegree)
                         
-                        // Draw winner after animation starts
+                        // Draw winner
                         await drawWinner(currentRaffleId)
                         
-                        // Stop spinning after 4 seconds and enable check button
+                        // Stop spinning after 4 seconds and refresh data
                         setTimeout(() => {
                           setIsSpinning(false)
                           setHasSpunWinner(true)
+                          // Refetch to update status
+                          refetchRaffle()
                         }, 4000)
                       }}
                       disabled={isPending || isSpinning}
@@ -522,7 +561,12 @@ export default function LiveRafflePage() {
             </Card>
 
             {/* Check Winner Card */}
-            <CheckWinnerCard raffleId={currentRaffleId} />
+            <CheckWinnerCard 
+              raffleId={currentRaffleId} 
+              onRefresh={() => {
+                refetchRaffle()
+              }}
+            />
 
             {/* Share Section */}
             <Card className="glass-card p-6 bg-gradient-to-br from-purple-500/10 to-pink-500/10 border-purple-500/30">
@@ -551,6 +595,13 @@ export default function LiveRafflePage() {
           ticketPrice={raffle.ticketPrice || BigInt(0)}
           isOpen={showBuyTicket}
           onClose={() => setShowBuyTicket(false)}
+          onSuccess={() => {
+            // Refetch data after buying ticket
+            setTimeout(() => {
+              refetchRaffle()
+              refetchParticipants()
+            }, 2000)
+          }}
         />
       </div>
     </div>
